@@ -7,6 +7,8 @@ import {
   getLockMessage,
   getTeaserBuckets,
   getUnlockDateIso,
+  isDirectPlayableAudioUrl,
+  isLegacyDemoData,
   parseLocalDateMs,
   reorderItems,
   safeParseBackup,
@@ -154,11 +156,41 @@ test('reorderItems moves elements immutably and formatDuration formats mm:ss', (
 });
 
 test('safeParseBackup validates valid JSON backups and rejects malformed input', () => {
-  const good = safeParseBackup(JSON.stringify(sampleData));
+  const padded = {
+    ...sampleData,
+    profile: { ...sampleData.profile, partnerName: 'Valeria ', city: 'CDMX ' },
+  };
+  const good = safeParseBackup(JSON.stringify(padded));
   assert.equal(good.ok, true);
   if (good.ok) {
     assert.equal(good.data.profile.partnerName, 'Valeria');
+    assert.equal(good.data.profile.city, 'CDMX');
   }
   assert.equal(safeParseBackup('not-json').ok, false);
   assert.equal(safeParseBackup('{"hello":"world"}').ok, false);
+});
+
+test('isDirectPlayableAudioUrl rejects streaming web pages like Spotify and allows direct audio', () => {
+  assert.equal(isDirectPlayableAudioUrl(''), false);
+  assert.equal(isDirectPlayableAudioUrl(undefined), false);
+  assert.equal(isDirectPlayableAudioUrl('https://open.spotify.com/intl-es/track/abc123'), false);
+  assert.equal(isDirectPlayableAudioUrl('https://www.youtube.com/watch?v=xyz'), false);
+  assert.equal(isDirectPlayableAudioUrl('https://cdn.example.com/song.mp3'), true);
+  assert.equal(isDirectPlayableAudioUrl('data:audio/mpeg;base64,AAAA'), true);
+});
+
+test('formatUnlockLabel includes time when unlock is not at midnight and detects legacy demo data', () => {
+  const evening = new Date(2026, 11, 20, 12, 0, 0, 0).getTime();
+  const state = getCountdownState(evening, '2026-12-24T21:00:00');
+  assert.equal(state.unlockLabel, '24 de diciembre de 2026 · 21:00');
+
+  assert.equal(isLegacyDemoData(sampleData), false);
+  assert.equal(
+    isLegacyDemoData({
+      ...sampleData,
+      profile: { ...sampleData.profile, creatorName: 'Mateo', partnerName: 'Camila' },
+      moments: [{ ...sampleData.moments[0], id: 'moment-coffee' }],
+    }),
+    true,
+  );
 });

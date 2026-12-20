@@ -61,7 +61,13 @@ export function formatUnlockLabel(isoLike: string): string {
     'noviembre',
     'diciembre',
   ];
-  return `${date.getDate()} de ${months[date.getMonth()]} de ${date.getFullYear()}`;
+  const base = `${date.getDate()} de ${months[date.getMonth()]} de ${date.getFullYear()}`;
+  const hours = date.getHours();
+  const minutes = date.getMinutes();
+  if (hours !== 0 || minutes !== 0) {
+    return `${base} · ${pad2(hours)}:${pad2(minutes)}`;
+  }
+  return base;
 }
 
 export function getCountdownState(nowMs: number, unlockIso: string): CountdownState {
@@ -328,6 +334,39 @@ export function reorderItems<T>(list: T[], fromIndex: number, toIndex: number): 
   return next;
 }
 
+const NON_DIRECT_AUDIO_HOSTS = [
+  'open.spotify.com',
+  'spotify.com',
+  'music.apple.com',
+  'youtube.com',
+  'youtu.be',
+  'soundcloud.com',
+];
+
+/** Returns true only for data URIs or direct http(s) audio links, rejecting streaming web pages like Spotify. */
+export function isDirectPlayableAudioUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:audio/')) return true;
+  if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://')) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return !NON_DIRECT_AUDIO_HOSTS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`));
+  } catch {
+    return false;
+  }
+}
+
+export function isLegacyDemoData(data: WrappedData): boolean {
+  return (
+    data.profile.creatorName.trim() === 'Mateo' &&
+    data.profile.partnerName.trim() === 'Camila' &&
+    data.moments.some((m) => m.id === 'moment-coffee')
+  );
+}
+
 export function safeParseBackup(
   rawJson: string,
 ): { ok: true; data: WrappedData } | { ok: false; error: string } {
@@ -354,19 +393,19 @@ export function safeParseBackup(
     const normalized: WrappedData = {
       version: 1,
       profile: {
-        creatorName: parsed.profile.creatorName ?? '',
-        partnerName: parsed.profile.partnerName,
+        creatorName: (parsed.profile.creatorName ?? '').trim(),
+        partnerName: parsed.profile.partnerName.trim(),
         year: Number(parsed.profile.year) || 2026,
-        headline: parsed.profile.headline ?? 'Nuestro Wrapped',
-        subheadline: parsed.profile.subheadline ?? '',
+        headline: (parsed.profile.headline ?? 'Nuestro Wrapped').trim(),
+        subheadline: (parsed.profile.subheadline ?? '').trim(),
         coverImageUrl: parsed.profile.coverImageUrl ?? '',
-        unlockDateIso: parsed.profile.unlockDateIso ?? getUnlockDateIso(2026),
-        city: parsed.profile.city ?? '',
-        anniversaryLabel: parsed.profile.anniversaryLabel ?? '',
-        loveLetterTitle: parsed.profile.loveLetterTitle ?? 'Para ti',
+        unlockDateIso: (parsed.profile.unlockDateIso ?? getUnlockDateIso(2026)).trim(),
+        city: (parsed.profile.city ?? '').trim(),
+        anniversaryLabel: (parsed.profile.anniversaryLabel ?? '').trim(),
+        loveLetterTitle: (parsed.profile.loveLetterTitle ?? 'Para ti').trim(),
         loveLetterBody: parsed.profile.loveLetterBody ?? '',
-        loveLetterSignoff: parsed.profile.loveLetterSignoff ?? '',
-        editorPin: parsed.profile.editorPin ?? '',
+        loveLetterSignoff: (parsed.profile.loveLetterSignoff ?? '').trim(),
+        editorPin: (parsed.profile.editorPin ?? '').trim(),
       },
       stats: parsed.stats,
       moments: safeMoments,

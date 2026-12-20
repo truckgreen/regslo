@@ -1,0 +1,270 @@
+{
+  "entities": {
+    "Wrap": {
+      "title": "Wrap",
+      "description": "Shared couple Wrapped container metadata (public-readable showcase without PII or PIN; owner-only writes).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the verified Google user who owns this Wrapped."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the couple showcase can be viewed via direct link before login."
+        },
+        "version": {
+          "type": "number",
+          "description": "Schema version (always 1)."
+        },
+        "profile": {
+          "type": "object",
+          "description": "Display profile for the couple (creatorName, partnerName, year, headline, subheadline, coverImageUrl, unlockDateIso, city, anniversaryLabel, loveLetterTitle, loveLetterBody, loveLetterSignoff)."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Year-in-review counters (daysTogether, datesCount, hoursTalking, tripsCount, songsShared, favoritePhrase)."
+        },
+        "reasons": {
+          "type": "array",
+          "description": "Bounded list (max 20) of reasons I love you."
+        },
+        "notifications": {
+          "type": "array",
+          "description": "Bounded list (max 25) of custom lock and Advent teaser messages."
+        },
+        "remindersEnabled": {
+          "type": "boolean",
+          "description": "Whether browser reminders toggle is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "isPublic",
+        "version",
+        "profile",
+        "stats",
+        "reasons",
+        "notifications",
+        "remindersEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Moment": {
+      "title": "Moment",
+      "description": "Individual memory card with its own photo so every document stays well below Firestore's 1 MB document limit.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "dateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 750000
+        },
+        "songId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "order",
+        "title",
+        "dateLabel",
+        "location",
+        "chapter",
+        "description",
+        "imageUrl",
+        "songId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Song": {
+      "title": "Song",
+      "description": "Soundtrack track metadata linked to a built-in Web Audio preset, direct audio URL, or Spotify track link.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "albumOrNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "lyricQuote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "presetId": {
+          "type": "string",
+          "enum": [
+            "piano-medianoche",
+            "lluvia-invierno",
+            "vals-octubre",
+            "luz-vela",
+            "cafe-contigo",
+            "brisa-24"
+          ]
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "customAudioUrl": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "spotifyUrl": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "order",
+        "title",
+        "artist",
+        "albumOrNote",
+        "lyricQuote",
+        "durationSec",
+        "presetId",
+        "accentColor",
+        "customAudioUrl",
+        "spotifyUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrivateSettings": {
+      "title": "PrivateSettings",
+      "description": "Owner-only editor settings such as the optional local PIN, isolated from public showcase reads.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "editorPin": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "editorPin",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/wraps/{wrapId}": {
+      "schema": { "$ref": "#/entities/Wrap" },
+      "description": "Main couple Wrapped document (e.g. wrapId='main'). Public get when isPublic==true; verified owner writes only."
+    },
+    "/wraps/{wrapId}/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/Moment" },
+      "description": "Memory cards with compressed JPEG data URLs or https links, one doc per photo."
+    },
+    "/wraps/{wrapId}/songs/{songId}": {
+      "schema": { "$ref": "#/entities/Song" },
+      "description": "Playlist tracks ordered by 'order' with optional Spotify reference links."
+    },
+    "/wraps/{wrapId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateSettings" },
+      "description": "Owner-only private settings (docId='settings'), storing editorPin outside the public Wrap document."
+    }
+  }
+}

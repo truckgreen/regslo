@@ -1,29 +1,181 @@
 import type { WrappedData } from '../types/wrapped';
+import { createDefaultWrapped } from '../data/defaultWrapped';
 import { safeParseBackup } from './wrappedLogic';
 
-export async function loadWrappedData(): Promise<WrappedData> {
-  const response = await fetch('/api/wrapped', { cache: 'no-store' });
-  if (!response.ok) {
-    throw new Error(`No se pudieron cargar los datos guardados (HTTP ${response.status}).`);
+const STORAGE_KEY = 'nuestro_wrapped_data_v2';
+const IDB_NAME = 'nuestro_wrapped_db';
+const IDB_STORE = 'wrapped';
+const IDB_KEY = 'active';
+export const DEFAULT_BACKUP_URL = '/assets/aistudio/nuestro-wrapped-jonatceli--2026_0d455f79.json';
+
+function openWrappedDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) {
+    return Promise.resolve(null);
   }
-  const raw = await response.text();
-  const parsed = safeParseBackup(raw);
-  if (!parsed.ok) throw new Error(parsed.error);
-  return parsed.data;
+  return new Promise((resolve) => {
+    try {
+      const request = window.indexedDB.open(IDB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
-export async function saveWrappedData(data: WrappedData): Promise<boolean> {
+async function readWrappedFromIdb(): Promise<WrappedData | null> {
+  const db = await openWrappedDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(IDB_KEY);
+      req.onsuccess = () => {
+        const val = req.result;
+        if (!val) {
+          resolve(null);
+          return;
+        }
+        const raw = typeof val === 'string' ? val : JSON.stringify(val);
+        const parsed = safeParseBackup(raw);
+        resolve(parsed.ok ? parsed.data : null);
+      };
+      req.onerror = () => resolve(null);
+      tx.oncomplete = () => db.close();
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+async function writeWrappedToIdb(data: WrappedData): Promise<boolean> {
+  const db = await openWrappedDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.put(data, IDB_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(false);
+      };
+    } catch {
+      db.close();
+      resolve(false);
+    }
+  });
+}
+
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
+    return false;
+  }
   try {
-    const response = await fetch('/api/wrapped', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
-    if (!response.ok) return false;
+    const already = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    if (already) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+export function hasStoredWrappedData(): boolean {
+  try {
+    return Boolean(window.localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchBundledBackup(): Promise<WrappedData | null> {
+  try {
+    const res = await fetch(DEFAULT_BACKUP_URL);
+    if (!res.ok) return null;
+    const raw = await res.text();
+    const parsed = safeParseBackup(raw);
+    return parsed.ok ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadPersistentWrappedData(): Promise<WrappedData | null> {
+  const fromIdb = await readWrappedFromIdb();
+  if (fromIdb) return fromIdb;
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = safeParseBackup(raw);
+    if (parsed.ok) {
+      // Migrate existing localStorage save into IndexedDB
+      void writeWrappedToIdb(parsed.data);
+      return parsed.data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadWrappedData(): WrappedData {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return createDefaultWrapped();
+    }
+    const parsed = safeParseBackup(raw);
+    if (parsed.ok) {
+      return parsed.data;
+    }
+    return createDefaultWrapped();
+  } catch {
+    return createDefaultWrapped();
+  }
+}
+
+export function saveWrappedData(data: WrappedData): boolean {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     return true;
   } catch {
     return false;
   }
+}
+
+/** Saves to IndexedDB (large quota, survives reloads & restarts) and mirrors to localStorage when it fits. */
+export async function savePersistentWrappedData(data: WrappedData): Promise<boolean> {
+  const savedLocal = saveWrappedData(data);
+  const savedIdb = await writeWrappedToIdb(data);
+  return savedIdb || savedLocal;
+}
+
+export function resetWrappedData(): WrappedData {
+  const defaults = createDefaultWrapped();
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
+  } catch {
+    // ignore quota errors
+  }
+  void writeWrappedToIdb(defaults);
+  return defaults;
 }
 
 export function exportWrappedBackup(data: WrappedData): void {
@@ -39,8 +191,8 @@ export function exportWrappedBackup(data: WrappedData): void {
   URL.revokeObjectURL(url);
 }
 
-/** Compresses an uploaded image so it fits safely inside localStorage. */
-export function compressImageFile(file: File, maxDimension = 1100, quality = 0.78): Promise<string> {
+/** Compresses an uploaded image so it fits safely inside Firestore (1 MB doc limit) and IndexedDB. */
+export function compressImageFile(file: File, maxDimension = 960, quality = 0.72): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));

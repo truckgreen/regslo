@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, Play, X } from 'lucide-react';
+import { ExternalLink, Lock, Play, X } from 'lucide-react';
 import type { CountdownState, MomentItem, WrappedData } from '../types/wrapped';
 import { formatDuration } from '../utils/wrappedLogic';
 import { SmartImage } from './SmartImage';
@@ -130,11 +130,11 @@ export function AlbumGallery({
           {data.songs.map((song, idx) => {
             const active = song.id === activeSongId;
             return (
-              <li key={song.id}>
+              <li key={song.id} className="flex items-center justify-between gap-3 py-4 transition-colors hover:bg-white/[0.03]">
                 <button
                   type="button"
                   onClick={() => onPlaySongById(song.id)}
-                  className="flex w-full items-center justify-between gap-4 py-4 text-left transition-colors hover:bg-white/[0.03]"
+                  className="flex min-w-0 flex-1 items-center justify-between gap-4 text-left"
                 >
                   <div className="flex min-w-0 items-center gap-4">
                     <span className="font-mono w-6 shrink-0 text-sm tabular-nums text-[#b9a9a4]">
@@ -158,6 +158,17 @@ export function AlbumGallery({
                     </span>
                   </div>
                 </button>
+                {song.spotifyUrl && (
+                  <a
+                    href={song.spotifyUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Abrir ${song.title} en Spotify`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 text-[#dfb479] transition-colors hover:border-[#dfb479]/50 hover:bg-white/5"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
               </li>
             );
           })}

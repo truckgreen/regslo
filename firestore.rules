@@ -1,0 +1,467 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidProfile(profile) {
+      return profile is map &&
+        profile.keys().hasAll([
+          'creatorName',
+          'partnerName',
+          'year',
+          'headline',
+          'subheadline',
+          'coverImageUrl',
+          'unlockDateIso',
+          'city',
+          'anniversaryLabel',
+          'loveLetterTitle',
+          'loveLetterBody',
+          'loveLetterSignoff'
+        ]) &&
+        profile.keys().hasOnly([
+          'creatorName',
+          'partnerName',
+          'year',
+          'headline',
+          'subheadline',
+          'coverImageUrl',
+          'unlockDateIso',
+          'city',
+          'anniversaryLabel',
+          'loveLetterTitle',
+          'loveLetterBody',
+          'loveLetterSignoff'
+        ]) &&
+        isBoundedString(profile.creatorName, 0, 80) &&
+        isBoundedString(profile.partnerName, 1, 80) &&
+        profile.year is number && profile.year >= 2000 && profile.year <= 2100 &&
+        isBoundedString(profile.headline, 0, 160) &&
+        isBoundedString(profile.subheadline, 0, 400) &&
+        isBoundedString(profile.coverImageUrl, 0, 750000) &&
+        isBoundedString(profile.unlockDateIso, 1, 40) &&
+        isBoundedString(profile.city, 0, 100) &&
+        isBoundedString(profile.anniversaryLabel, 0, 100) &&
+        isBoundedString(profile.loveLetterTitle, 0, 160) &&
+        isBoundedString(profile.loveLetterBody, 0, 6000) &&
+        isBoundedString(profile.loveLetterSignoff, 0, 200);
+    }
+
+    function isValidStats(stats) {
+      return stats is map &&
+        stats.keys().hasAll([
+          'daysTogether',
+          'datesCount',
+          'hoursTalking',
+          'tripsCount',
+          'songsShared',
+          'favoritePhrase'
+        ]) &&
+        stats.keys().hasOnly([
+          'daysTogether',
+          'datesCount',
+          'hoursTalking',
+          'tripsCount',
+          'songsShared',
+          'favoritePhrase'
+        ]) &&
+        stats.daysTogether is number && stats.daysTogether >= 0 && stats.daysTogether <= 100000 &&
+        stats.datesCount is number && stats.datesCount >= 0 && stats.datesCount <= 100000 &&
+        stats.hoursTalking is number && stats.hoursTalking >= 0 && stats.hoursTalking <= 1000000 &&
+        stats.tripsCount is number && stats.tripsCount >= 0 && stats.tripsCount <= 10000 &&
+        stats.songsShared is number && stats.songsShared >= 0 && stats.songsShared <= 1000000 &&
+        isBoundedString(stats.favoritePhrase, 0, 300);
+    }
+
+    function isValidReasons(reasons) {
+      return reasons is list &&
+        reasons.size() <= 20 &&
+        (reasons.size() == 0 || (
+          reasons[0] is map &&
+          reasons[0].keys().hasOnly(['id', 'title', 'detail']) &&
+          isBoundedString(reasons[0].id, 1, 128) &&
+          isBoundedString(reasons[0].title, 1, 120) &&
+          isBoundedString(reasons[0].detail, 0, 500)
+        ));
+    }
+
+    function isValidNotifications(notifications) {
+      return notifications is list &&
+        notifications.size() <= 25 &&
+        (notifications.size() == 0 || (
+          notifications[0] is map &&
+          notifications[0].keys().hasOnly(['id', 'kind', 'title', 'message', 'daysBeforeUnlock']) &&
+          isBoundedString(notifications[0].id, 1, 128) &&
+          (notifications[0].kind == 'lock' || notifications[0].kind == 'teaser') &&
+          isBoundedString(notifications[0].title, 1, 120) &&
+          isBoundedString(notifications[0].message, 1, 500) &&
+          notifications[0].daysBeforeUnlock is number &&
+          notifications[0].daysBeforeUnlock >= 0 &&
+          notifications[0].daysBeforeUnlock <= 365
+        ));
+    }
+
+    function isValidWrap(data) {
+      return data is map &&
+        data.keys().hasAll([
+          'ownerId',
+          'isPublic',
+          'version',
+          'profile',
+          'stats',
+          'reasons',
+          'notifications',
+          'remindersEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'isPublic',
+          'version',
+          'profile',
+          'stats',
+          'reasons',
+          'notifications',
+          'remindersEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.isPublic is bool &&
+        data.version is number && data.version == 1 &&
+        isValidProfile(data.profile) &&
+        isValidStats(data.stats) &&
+        isValidReasons(data.reasons) &&
+        isValidNotifications(data.notifications) &&
+        data.remindersEnabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMoment(data) {
+      return data is map &&
+        data.keys().hasAll([
+          'id',
+          'ownerId',
+          'order',
+          'title',
+          'dateLabel',
+          'location',
+          'chapter',
+          'description',
+          'imageUrl',
+          'songId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'order',
+          'title',
+          'dateLabel',
+          'location',
+          'chapter',
+          'description',
+          'imageUrl',
+          'songId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.order is number && data.order >= 0 && data.order <= 200 &&
+        isBoundedString(data.title, 1, 160) &&
+        isBoundedString(data.dateLabel, 1, 80) &&
+        isBoundedString(data.location, 0, 120) &&
+        isBoundedString(data.chapter, 0, 80) &&
+        isBoundedString(data.description, 0, 2000) &&
+        isBoundedString(data.imageUrl, 0, 750000) &&
+        isOptionalString(data, 'songId', 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPresetId(presetId) {
+      return presetId in [
+        'piano-medianoche',
+        'lluvia-invierno',
+        'vals-octubre',
+        'luz-vela',
+        'cafe-contigo',
+        'brisa-24'
+      ];
+    }
+
+    function isValidSong(data) {
+      return data is map &&
+        data.keys().hasAll([
+          'id',
+          'ownerId',
+          'order',
+          'title',
+          'artist',
+          'albumOrNote',
+          'lyricQuote',
+          'durationSec',
+          'presetId',
+          'accentColor',
+          'customAudioUrl',
+          'spotifyUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'order',
+          'title',
+          'artist',
+          'albumOrNote',
+          'lyricQuote',
+          'durationSec',
+          'presetId',
+          'accentColor',
+          'customAudioUrl',
+          'spotifyUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.order is number && data.order >= 0 && data.order <= 200 &&
+        isBoundedString(data.title, 1, 160) &&
+        isBoundedString(data.artist, 1, 160) &&
+        isBoundedString(data.albumOrNote, 0, 240) &&
+        isBoundedString(data.lyricQuote, 0, 400) &&
+        data.durationSec is number && data.durationSec >= 15 && data.durationSec <= 900 &&
+        isValidPresetId(data.presetId) &&
+        isBoundedString(data.accentColor, 0, 24) &&
+        isOptionalString(data, 'customAudioUrl', 4000) &&
+        isOptionalString(data, 'spotifyUrl', 2000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateSettings(data) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'editorPin', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'editorPin', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        isBoundedString(data.editorPin, 0, 24) &&
+        data.updatedAt is timestamp;
+    }
+
+    function parentWrap(wrapId) {
+      return get(/databases/$(database)/documents/wraps/$(wrapId));
+    }
+
+    function canReadParentWrap(wrapId) {
+      return exists(/databases/$(database)/documents/wraps/$(wrapId)) && (
+        parentWrap(wrapId).data.isPublic == true ||
+        (isSignedIn() && parentWrap(wrapId).data.ownerId == request.auth.uid)
+      );
+    }
+
+    function isParentWrapOwner(wrapId) {
+      return exists(/databases/$(database)/documents/wraps/$(wrapId)) &&
+        parentWrap(wrapId).data.ownerId == request.auth.uid;
+    }
+
+    match /wraps/{wrapId} {
+      // Single-document showcase read allowed for public direct links; no collection listing
+      allow get: if isValidId(wrapId) && (
+        resource == null ||
+        existing().isPublic == true ||
+        (isSignedIn() && existing().ownerId == request.auth.uid)
+      );
+      allow list: if false;
+
+      allow create: if isVerifiedSignedIn() &&
+        isValidId(wrapId) &&
+        isValidWrap(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedSignedIn() &&
+        isValidId(wrapId) &&
+        isValidWrap(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'isPublic',
+          'version',
+          'profile',
+          'stats',
+          'reasons',
+          'notifications',
+          'remindersEnabled',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn() &&
+        isValidId(wrapId) &&
+        existing().ownerId == request.auth.uid;
+
+      match /moments/{momentId} {
+        allow get: if isValidId(wrapId) && isValidId(momentId) && canReadParentWrap(wrapId);
+        allow list: if isValidId(wrapId) && canReadParentWrap(wrapId);
+
+        allow create: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(momentId) &&
+          isValidMoment(incoming()) &&
+          incoming().id == momentId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentWrapOwner(wrapId);
+
+        allow update: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(momentId) &&
+          isValidMoment(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'order',
+            'title',
+            'dateLabel',
+            'location',
+            'chapter',
+            'description',
+            'imageUrl',
+            'songId',
+            'updatedAt'
+          ]) &&
+          isParentWrapOwner(wrapId);
+
+        allow delete: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(momentId) &&
+          existing().ownerId == request.auth.uid &&
+          isParentWrapOwner(wrapId);
+      }
+
+      match /songs/{songId} {
+        allow get: if isValidId(wrapId) && isValidId(songId) && canReadParentWrap(wrapId);
+        allow list: if isValidId(wrapId) && canReadParentWrap(wrapId);
+
+        allow create: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(songId) &&
+          isValidSong(incoming()) &&
+          incoming().id == songId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentWrapOwner(wrapId);
+
+        allow update: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(songId) &&
+          isValidSong(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'order',
+            'title',
+            'artist',
+            'albumOrNote',
+            'lyricQuote',
+            'durationSec',
+            'presetId',
+            'accentColor',
+            'customAudioUrl',
+            'spotifyUrl',
+            'updatedAt'
+          ]) &&
+          isParentWrapOwner(wrapId);
+
+        allow delete: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(songId) &&
+          existing().ownerId == request.auth.uid &&
+          isParentWrapOwner(wrapId);
+      }
+
+      match /private/{docId} {
+        allow get: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(docId) &&
+          docId == 'settings' &&
+          (resource == null || existing().ownerId == request.auth.uid) &&
+          isParentWrapOwner(wrapId);
+
+        allow create: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(docId) &&
+          docId == 'settings' &&
+          isValidPrivateSettings(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          isParentWrapOwner(wrapId);
+
+        allow update: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(docId) &&
+          docId == 'settings' &&
+          isValidPrivateSettings(incoming()) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['editorPin', 'updatedAt']) &&
+          isParentWrapOwner(wrapId);
+
+        allow delete: if isVerifiedSignedIn() &&
+          isValidId(wrapId) &&
+          isValidId(docId) &&
+          docId == 'settings' &&
+          existing().ownerId == request.auth.uid &&
+          isParentWrapOwner(wrapId);
+      }
+    }
+  }
+}

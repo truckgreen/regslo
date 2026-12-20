@@ -1,12 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppView, CustomNotification, ToastMessage, WrappedData } from './types/wrapped';
-import { getCountdownState, getLockMessage } from './utils/wrappedLogic';
 import {
+  getCountdownState,
+  getLockMessage,
+  isDirectPlayableAudioUrl,
+  isLegacyDemoData,
+} from './utils/wrappedLogic';
+import {
+  fetchBundledBackup,
+  hasStoredWrappedData,
+  loadPersistentWrappedData,
   loadWrappedData,
-  saveWrappedData,
+  requestPersistentStorage,
+  resetWrappedData,
+  savePersistentWrappedData,
   triggerBrowserNotification,
 } from './utils/storage';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { RomanticAudioEngine } from './utils/audioEngine';
+import { auth, getQuotaUpgradeUrl, isQuotaExceededError } from './lib/firebase';
+import {
+  computeCloudHashes,
+  loadWrappedFromCloud,
+  saveWrappedToCloud,
+  signInWithGoogle,
+  signOutGoogle,
+  type CloudSyncHashes,
+} from './lib/cloudStorage';
 import { RomanticCanvas } from './components/RomanticCanvas';
 import { TopBar } from './components/TopBar';
 import { CountdownVault } from './components/CountdownVault';
@@ -16,11 +36,14 @@ import { StudioEditor } from './components/StudioEditor';
 import { MiniPlayer } from './components/MiniPlayer';
 import { ToastStack } from './components/ToastStack';
 import { PinGateModal } from './components/PinGateModal';
-import { createDefaultWrapped } from './data/defaultWrapped';
+
+export type CloudSyncState = 'idle' | 'syncing' | 'synced' | 'error';
 
 export default function App() {
-  const [data, setData] = useState<WrappedData>(() => createDefaultWrapped());
-  const [dataLoaded, setDataLoaded] = useState(false);
+  const [data, setData] = useState<WrappedData>(() => loadWrappedData());
+  const [isHydratingBackup, setIsHydratingBackup] = useState(
+    () => !hasStoredWrappedData(),
+  );
   const [view, setView] = useState<AppView>('vault');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [isCreatorPreview, setIsCreatorPreview] = useState(false);
@@ -41,10 +64,15 @@ export default function App() {
 
   const audioEngineRef = useRef<RomanticAudioEngine | null>(null);
   const customAudioRef = useRef<HTMLAudioElement | null>(null);
-  const pendingSavesRef = useRef(0);
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const refreshErrorShownRef = useRef(false);
-  const localWriteVersionRef = useRef(0);
+
+  // Firebase Auth & Firestore sync state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudOwnerId, setCloudOwnerId] = useState<string | null>(null);
+  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('idle');
+  const [cloudErrorMsg, setCloudErrorMsg] = useState('');
+  const lastCloudHashesRef = useRef<CloudSyncHashes | null>(null);
+  const cloudSyncTimerRef = useRef<number | null>(null);
 
   const countdown = useMemo(
     () => getCountdownState(nowMs, data.profile.unlockDateIso),
@@ -54,6 +82,102 @@ export default function App() {
   const safeSongIndex = data.songs.length > 0 ? currentSongIndex % data.songs.length : 0;
   const activeSong = data.songs[safeSongIndex];
 
+  // Live 1s countdown clock
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const hasLoadedRef = useRef(false);
+
+  // Subscribe to Firebase Auth readiness
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Hydrate from Firestore first (latest cloud copy), then IndexedDB, then bundled backup
+  useEffect(() => {
+    if (!authReady) return;
+    void requestPersistentStorage();
+    let cancelled = false;
+
+    const hydrate = async () => {
+      try {
+        const cloud = await loadWrappedFromCloud(authUser?.uid);
+        if (cancelled) return;
+        setCloudOwnerId(cloud.ownerId);
+        if (cloud.exists && cloud.data) {
+          // Preserve local PIN if viewer isn't signed in as owner
+          const localStored = await loadPersistentWrappedData();
+          const mergedPin =
+            cloud.data.profile.editorPin || localStored?.profile.editorPin || '';
+          const merged: WrappedData = {
+            ...cloud.data,
+            profile: { ...cloud.data.profile, editorPin: mergedPin },
+          };
+          setData(merged);
+          lastCloudHashesRef.current = computeCloudHashes(merged);
+          void savePersistentWrappedData(merged);
+          setCloudSyncState('synced');
+          hasLoadedRef.current = true;
+          setIsHydratingBackup(false);
+          return;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.warn('Cloud load unavailable, falling back to local backup.', err);
+        }
+      }
+
+      const stored = await loadPersistentWrappedData();
+      if (cancelled) return;
+
+      if (stored && !isLegacyDemoData(stored)) {
+        setData(stored);
+        hasLoadedRef.current = true;
+        setIsHydratingBackup(false);
+        return;
+      }
+
+      const backup = await fetchBundledBackup();
+      if (cancelled) return;
+
+      if (backup) {
+        setData(backup);
+        void savePersistentWrappedData(backup);
+      }
+      hasLoadedRef.current = true;
+      setIsHydratingBackup(false);
+    };
+
+    void hydrate();
+
+    return () => {
+      cancelled = true;
+    };
+    // Run initial hydration once auth state is ready, and re-check private PIN if user signs in
+  }, [authReady, authUser?.uid]);
+
+  // Persist user changes to IndexedDB (+ localStorage mirror) after initial hydration completes
+  useEffect(() => {
+    if (!hasLoadedRef.current) return;
+    void savePersistentWrappedData(data);
+  }, [data]);
+
+  // Cleanup pending debounce timer on unmount
+  useEffect(() => {
+    return () => {
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Toast helper
   const pushToast = useCallback(
     (title: string, message: string, tone: ToastMessage['tone'] = 'romantic') => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -64,80 +188,6 @@ export default function App() {
     },
     [],
   );
-
-  const persistWrappedData = useCallback(
-    (next: WrappedData) => {
-      localWriteVersionRef.current += 1;
-      pendingSavesRef.current += 1;
-      const save = saveQueueRef.current.then(async () => {
-        const saved = await saveWrappedData(next);
-        if (!saved) {
-          pushToast(
-            'No se pudo sincronizar',
-            'Verifica la conexión con el servidor o reduce el tamaño de las fotos.',
-            'warning',
-          );
-        }
-      });
-      saveQueueRef.current = save
-        .catch(() => {
-          pushToast('Error al guardar', 'No se pudieron guardar los cambios en el servidor.', 'warning');
-        })
-        .then(() => {
-          pendingSavesRef.current -= 1;
-        });
-    },
-    [pushToast],
-  );
-
-  // Live 1s countdown clock
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  // Load the shared server copy once, then keep it synchronized across browsers.
-  useEffect(() => {
-    let active = true;
-    void loadWrappedData().then((sharedData) => {
-      if (active) {
-        setData(sharedData);
-        setDataLoaded(true);
-      }
-    }).catch((error: unknown) => {
-      if (active) {
-        const message = error instanceof Error ? error.message : 'Intenta recargar la página.';
-        pushToast('No se pudieron cargar los datos', message, 'warning');
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [pushToast]);
-
-  useEffect(() => {
-    if (!dataLoaded) return;
-    const id = window.setInterval(() => {
-      if (pendingSavesRef.current > 0) return;
-      const requestVersion = localWriteVersionRef.current;
-      void loadWrappedData().then((sharedData) => {
-        if (requestVersion !== localWriteVersionRef.current) return;
-        refreshErrorShownRef.current = false;
-        if (pendingSavesRef.current > 0) return;
-        setData((current) => {
-          if (JSON.stringify(current) === JSON.stringify(sharedData)) return current;
-          return sharedData;
-        });
-      }).catch((error: unknown) => {
-        if (requestVersion !== localWriteVersionRef.current || pendingSavesRef.current > 0) return;
-        if (refreshErrorShownRef.current) return;
-        refreshErrorShownRef.current = true;
-        const message = error instanceof Error ? error.message : 'Intenta revisar la conexión.';
-        pushToast('No se pudo actualizar', message, 'warning');
-      });
-    }, 3000);
-    return () => window.clearInterval(id);
-  }, [dataLoaded, pushToast]);
 
   const triggerBurst = useCallback(() => {
     setBurstKey((k) => k + 1);
@@ -183,9 +233,9 @@ export default function App() {
       return;
     }
 
-    if (activeSong.customAudioUrl) {
+    if (isDirectPlayableAudioUrl(activeSong.customAudioUrl)) {
       engine.stop();
-      const audio = new Audio(activeSong.customAudioUrl);
+      const audio = new Audio(activeSong.customAudioUrl!.trim());
       audio.muted = isMuted;
       audio.onended = () => {
         setCurrentSongIndex((prev) => (prev + 1) % Math.max(1, data.songs.length));
@@ -270,14 +320,8 @@ export default function App() {
   };
 
   const handleToggleReminders = async () => {
-    if (!dataLoaded) {
-      pushToast('Datos aún no disponibles', 'Espera a que termine la carga antes de guardar cambios.', 'warning');
-      return;
-    }
     const nextEnabled = !data.remindersEnabled;
-    const next = { ...data, remindersEnabled: nextEnabled };
-    setData(next);
-    persistWrappedData(next);
+    setData((prev) => ({ ...prev, remindersEnabled: nextEnabled }));
     if (nextEnabled) {
       const result = await triggerBrowserNotification(
         'Nuestro Wrapped · Recordatorio activo',
@@ -304,26 +348,131 @@ export default function App() {
   };
 
   const handleResetDefaults = () => {
-    if (!dataLoaded) {
-      pushToast('Datos aún no disponibles', 'Espera a que termine la carga antes de restaurar.', 'warning');
+    void fetchBundledBackup().then((backup) => {
+      if (backup) {
+        void savePersistentWrappedData(backup);
+        setData(backup);
+        setCurrentSongIndex(0);
+        setElapsedSec(0);
+        pushToast('Respaldo restaurado', 'Volviste a cargar el respaldo de Jose y Jonatceli.', 'info');
+        return;
+      }
+      const fresh = resetWrappedData();
+      setData(fresh);
+      setCurrentSongIndex(0);
+      setElapsedSec(0);
+      pushToast('Plantilla restaurada', 'Volviste a cargar los recuerdos de ejemplo.', 'info');
+    });
+  };
+
+  const performCloudSync = useCallback(
+    async (payload: WrappedData, user: User, showSuccessToast = false) => {
+      setCloudSyncState('syncing');
+      setCloudErrorMsg('');
+      try {
+        const result = await saveWrappedToCloud(payload, user, lastCloudHashesRef.current);
+        lastCloudHashesRef.current = result.hashes;
+        setCloudOwnerId(result.ownerId);
+        setCloudSyncState('synced');
+        if (result.skippedOversizedPhotos > 0 || result.skippedAudioCount > 0) {
+          pushToast(
+            'Sincronizado con avisos',
+            'Algunas fotos muy grandes o audios MP3 incrustados quedaron solo en este navegador. Usa fotos más ligeras o enlaces https.',
+            'warning',
+          );
+        } else if (showSuccessToast) {
+          pushToast(
+            'Guardado en la nube',
+            'Tus recuerdos, fotos y canciones ya están seguros en Firestore.',
+            'success',
+          );
+        }
+      } catch (err) {
+        setCloudSyncState('error');
+        if (isQuotaExceededError(err)) {
+          setCloudErrorMsg(
+            `Se alcanzó el límite diario gratuito de Firestore. Se reinicia mañana. Detalles: ${getQuotaUpgradeUrl()}`,
+          );
+          pushToast(
+            'Límite diario de Firestore',
+            'El guardado gratuito se reinicia mañana (medianoche hora del Pacífico).',
+            'warning',
+          );
+        } else {
+          const msg = err instanceof Error ? err.message : 'No se pudo sincronizar con Firestore.';
+          setCloudErrorMsg(msg);
+          if (showSuccessToast) {
+            pushToast('Error al subir a la nube', 'Revisa tu sesión de Google e intenta de nuevo.', 'warning');
+          }
+        }
+      }
+    },
+    [pushToast],
+  );
+
+  const handleCloudSignIn = async () => {
+    try {
+      const user = await signInWithGoogle();
+      setAuthUser(user);
+      setCloudErrorMsg('');
+      pushToast('Sesión iniciada', `Conectado como ${user.email ?? 'tu cuenta Google'}.`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.';
+      setCloudErrorMsg(msg);
+      pushToast('No se pudo conectar', 'Acepta la ventana de Google para guardar en la nube.', 'warning');
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    await signOutGoogle();
+    setAuthUser(null);
+    pushToast('Sesión cerrada', 'Seguirá cargando la copia guardada en la nube.', 'info');
+  };
+
+  const handleManualCloudSync = async () => {
+    if (!authUser) {
+      pushToast('Conecta tu cuenta Google', 'Inicia sesión primero para guardar en la nube.', 'info');
       return;
     }
-    const fresh = createDefaultWrapped();
-    setData(fresh);
-    setCurrentSongIndex(0);
-    setElapsedSec(0);
-    persistWrappedData(fresh);
-    pushToast('Plantilla restaurada', 'Volviste a cargar los recuerdos de ejemplo.', 'info');
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+    await performCloudSync(data, authUser, true);
   };
 
   const handleUpdateData = (next: WrappedData) => {
-    if (!dataLoaded) {
-      pushToast('Datos aún no disponibles', 'Espera a que termine la carga antes de guardar cambios.', 'warning');
-      return;
-    }
     setData(next);
-    persistWrappedData(next);
+    void savePersistentWrappedData(next).then((saved) => {
+      if (!saved) {
+        pushToast(
+          'No se pudo guardar',
+          'Revisa el espacio disponible del navegador o descarga una copia JSON.',
+          'warning',
+        );
+      }
+    });
+
+    // Debounced automatic Firestore sync when signed in as the verified owner
+    if (authUser && authUser.emailVerified && cloudOwnerId === authUser.uid) {
+      setCloudSyncState('syncing');
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        cloudSyncTimerRef.current = null;
+        void performCloudSync(next, authUser, false);
+      }, 1500);
+    }
   };
+
+  if (isHydratingBackup) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0c0a0b] text-[#b9a9a4]">
+        <p className="text-sm">Cargando recuerdos...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="relative min-h-screen overflow-x-hidden bg-[#0c0a0b] text-[#f7f1eb]">
@@ -382,6 +531,14 @@ export default function App() {
             onResetDefaults={handleResetDefaults}
             onPlaySongById={handlePlaySongById}
             onNotify={pushToast}
+            cloudUserEmail={authUser?.email ?? null}
+            cloudUserIsOwner={Boolean(authUser && (!cloudOwnerId || cloudOwnerId === authUser.uid))}
+            cloudExists={Boolean(cloudOwnerId)}
+            cloudSyncState={cloudSyncState}
+            cloudErrorMsg={cloudErrorMsg}
+            onCloudSignIn={() => void handleCloudSignIn()}
+            onCloudSignOut={() => void handleCloudSignOut()}
+            onCloudSyncNow={() => void handleManualCloudSync()}
           />
         )}
 

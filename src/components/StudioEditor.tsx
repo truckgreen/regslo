@@ -3,10 +3,14 @@ import {
   ArrowDown,
   ArrowUp,
   Bell,
+  Cloud,
   Download,
   Eye,
+  LogIn,
+  LogOut,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
@@ -40,6 +44,14 @@ interface StudioEditorProps {
   onResetDefaults: () => void;
   onPlaySongById: (songId: string) => void;
   onNotify: (title: string, message: string, tone?: 'romantic' | 'info' | 'success' | 'warning') => void;
+  cloudUserEmail: string | null;
+  cloudUserIsOwner: boolean;
+  cloudExists: boolean;
+  cloudSyncState: 'idle' | 'syncing' | 'synced' | 'error';
+  cloudErrorMsg: string;
+  onCloudSignIn: () => void;
+  onCloudSignOut: () => void;
+  onCloudSyncNow: () => void;
 }
 
 const TABS: Array<{ id: StudioTab; label: string }> = [
@@ -57,6 +69,14 @@ export function StudioEditor({
   onResetDefaults,
   onPlaySongById,
   onNotify,
+  cloudUserEmail,
+  cloudUserIsOwner,
+  cloudExists,
+  cloudSyncState,
+  cloudErrorMsg,
+  onCloudSignIn,
+  onCloudSignOut,
+  onCloudSyncNow,
 }: StudioEditorProps) {
   const [tab, setTab] = useState<StudioTab>('pareja');
 
@@ -1121,52 +1141,140 @@ export function StudioEditor({
 
       {/* TAB 5: Respaldo */}
       {tab === 'respaldo' && (
-        <div className="mt-8 grid gap-6 md:grid-cols-2">
-          <div className="rounded-2xl border border-white/10 bg-[#151113] p-6">
-            <h2 className="font-display text-xl font-semibold text-[#f7f1eb]">
-              Exportar o importar respaldo
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#b9a9a4]">
-              Como tus datos viven únicamente en este navegador, descarga una copia JSON para
-              guardarla o llevarla a otro dispositivo antes del 24 de diciembre.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  exportWrappedBackup(data);
-                  onNotify('Respaldo descargado', 'Se guardó el archivo JSON con tu Wrapped.', 'success');
-                }}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#e14d6a] px-5 text-sm font-semibold text-[#f7f1eb] hover:bg-[#ec5d78]"
-              >
-                <Download className="h-4 w-4" />
-                Descargar JSON
-              </button>
-              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-white/15 px-5 text-sm font-medium text-[#f7f1eb] hover:bg-white/[0.06]">
-                <Upload className="h-4 w-4 text-[#dfb479]" />
-                Importar respaldo
-                <input type="file" accept="application/json" onChange={handleImportBackup} className="sr-only" />
-              </label>
+        <div className="mt-8 space-y-6">
+          {/* Cloud Persistence (Firestore) */}
+          <div className="rounded-2xl border border-[#dfb479]/30 bg-[#181316] p-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+              <div>
+                <div className="flex items-center gap-2 text-[#dfb479]">
+                  <Cloud className="h-5 w-5" />
+                  <span className="text-xs font-medium tracking-wide uppercase">
+                    Nube · Firebase Firestore
+                  </span>
+                </div>
+                <h2 className="font-display mt-2 text-2xl font-semibold text-[#f7f1eb]">
+                  Guardar para siempre en la nube
+                </h2>
+                <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#b9a9a4]">
+                  Sube tus recuerdos, fotos y canciones a Firestore para que nunca se borren cuando
+                  Render apague o reinicie el servicio y se vean actualizados desde cualquier
+                  teléfono o computadora.
+                </p>
+              </div>
+              {cloudSyncState === 'synced' && cloudExists && (
+                <span className="shrink-0 text-xs font-medium text-[#7fd1a0]">
+                  Sincronizado en la nube
+                </span>
+              )}
+              {cloudSyncState === 'syncing' && (
+                <span className="shrink-0 text-xs font-medium text-[#dfb479]">
+                  Guardando en la nube...
+                </span>
+              )}
             </div>
-            {backupError && <p className="mt-3 text-xs text-[#e14d6a]">{backupError}</p>}
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              {!cloudUserEmail ? (
+                <button
+                  type="button"
+                  onClick={onCloudSignIn}
+                  data-testid="cloud-signin-btn"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#e14d6a] px-5 text-sm font-semibold text-[#f7f1eb] hover:bg-[#ec5d78]"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Conectar con Google
+                </button>
+              ) : (
+                <>
+                  {cloudUserIsOwner && (
+                    <button
+                      type="button"
+                      onClick={onCloudSyncNow}
+                      disabled={cloudSyncState === 'syncing'}
+                      data-testid="cloud-sync-btn"
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#e14d6a] px-5 text-sm font-semibold text-[#f7f1eb] hover:bg-[#ec5d78] disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 ${cloudSyncState === 'syncing' ? 'animate-spin' : ''}`}
+                      />
+                      {cloudExists ? 'Sincronizar ahora' : 'Subir respaldo a la nube'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onCloudSignOut}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/15 px-4 text-sm text-[#f7f1eb] hover:bg-white/[0.06]"
+                  >
+                    <LogOut className="h-4 w-4 text-[#b9a9a4]" />
+                    Cerrar sesión
+                  </button>
+                  <span className="text-xs text-[#b9a9a4]">
+                    Conectado como <span className="text-[#f7f1eb]">{cloudUserEmail}</span>
+                  </span>
+                </>
+              )}
+            </div>
+
+            {cloudUserEmail && !cloudUserIsOwner && (
+              <p className="mt-3 text-xs text-[#dfb479]">
+                Este Wrapped en la nube ya pertenece a otra cuenta de Google. Puedes verlo y
+                descargar tu copia JSON.
+              </p>
+            )}
+            {cloudErrorMsg && (
+              <p role="alert" className="mt-3 text-xs text-[#e14d6a]">
+                {cloudErrorMsg}
+              </p>
+            )}
           </div>
 
-          <div className="rounded-2xl border border-white/10 bg-[#151113] p-6">
-            <h2 className="font-display text-xl font-semibold text-[#f7f1eb]">
-              Restaurar ejemplos iniciales
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#b9a9a4]">
-              Vuelve a cargar las fotos, canciones, estadísticas y pistas de ejemplo para empezar de
-              nuevo desde una plantilla limpia.
-            </p>
-            <button
-              type="button"
-              onClick={onResetDefaults}
-              className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/15 px-5 text-sm font-medium text-[#f7f1eb] hover:border-[#e14d6a]/50 hover:text-[#e14d6a]"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Restaurar datos de ejemplo
-            </button>
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="rounded-2xl border border-white/10 bg-[#151113] p-6">
+              <h2 className="font-display text-xl font-semibold text-[#f7f1eb]">
+                Exportar o importar respaldo
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-[#b9a9a4]">
+                También conservas una copia local automática en este navegador (IndexedDB).
+                Descarga un JSON cuando quieras tener un respaldo extra fuera de línea.
+              </p>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportWrappedBackup(data);
+                    onNotify('Respaldo descargado', 'Se guardó el archivo JSON con tu Wrapped.', 'success');
+                  }}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/15 px-5 text-sm font-semibold text-[#f7f1eb] hover:bg-white/[0.06]"
+                >
+                  <Download className="h-4 w-4 text-[#dfb479]" />
+                  Descargar JSON
+                </button>
+                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-white/15 px-5 text-sm font-medium text-[#f7f1eb] hover:bg-white/[0.06]">
+                  <Upload className="h-4 w-4 text-[#dfb479]" />
+                  Importar respaldo
+                  <input type="file" accept="application/json" onChange={handleImportBackup} className="sr-only" />
+                </label>
+              </div>
+              {backupError && <p className="mt-3 text-xs text-[#e14d6a]">{backupError}</p>}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#151113] p-6">
+              <h2 className="font-display text-xl font-semibold text-[#f7f1eb]">
+                Restaurar respaldo guardado
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-[#b9a9a4]">
+                Vuelve a cargar las fotos, canciones, estadísticas y pistas del respaldo de Jose y
+                Jonatceli guardado en la app.
+              </p>
+              <button
+                type="button"
+                onClick={onResetDefaults}
+                className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/15 px-5 text-sm font-medium text-[#f7f1eb] hover:border-[#e14d6a]/50 hover:text-[#e14d6a]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Restaurar respaldo inicial
+              </button>
+            </div>
           </div>
         </div>
       )}

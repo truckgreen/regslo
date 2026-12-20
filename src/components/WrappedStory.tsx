@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Disc3,
+  ExternalLink,
   Heart,
   Pause,
   Play,
@@ -268,14 +269,27 @@ export function WrappedStory({
                 <blockquote className="font-display mt-6 text-xl leading-relaxed italic text-[#f7f1eb]/95">
                   “{current.song.lyricQuote}”
                 </blockquote>
-                <button
-                  type="button"
-                  onClick={() => onPlaySongById(current.song.id)}
-                  className="mt-7 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#e14d6a] px-6 py-2.5 text-sm font-semibold text-[#f7f1eb] transition-colors hover:bg-[#ec5d78]"
-                >
-                  <Play className="h-4 w-4" />
-                  Escuchar ahora
-                </button>
+                <div className="mt-7 flex flex-wrap items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => onPlaySongById(current.song.id)}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#e14d6a] px-6 py-2.5 text-sm font-semibold text-[#f7f1eb] transition-colors hover:bg-[#ec5d78]"
+                  >
+                    <Play className="h-4 w-4" />
+                    Escuchar ahora
+                  </button>
+                  {current.song.spotifyUrl && (
+                    <a
+                      href={current.song.spotifyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#dfb479] underline decoration-[#dfb479]/40 underline-offset-4 hover:decoration-[#dfb479]"
+                    >
+                      Abrir en Spotify
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -353,11 +367,11 @@ export function WrappedStory({
                 {current.songs.map((song, idx) => {
                   const active = activeSongId === song.id;
                   return (
-                    <li key={song.id}>
+                    <li key={song.id} className="flex items-center justify-between gap-3 py-4 transition-colors hover:bg-white/[0.03]">
                       <button
                         type="button"
                         onClick={() => onPlaySongById(song.id)}
-                        className="flex w-full items-center justify-between gap-4 py-4 text-left transition-colors hover:bg-white/[0.03]"
+                        className="flex min-w-0 flex-1 items-center justify-between gap-4 text-left"
                       >
                         <div className="flex min-w-0 items-center gap-4">
                           <span className="font-mono w-6 text-lg font-semibold tabular-nums text-[#dfb479]">
@@ -380,6 +394,17 @@ export function WrappedStory({
                           {formatDuration(song.durationSec)}
                         </span>
                       </button>
+                      {song.spotifyUrl && (
+                        <a
+                          href={song.spotifyUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Abrir ${song.title} en Spotify`}
+                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 text-[#dfb479] transition-colors hover:border-[#dfb479]/50 hover:bg-white/5"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
                     </li>
                   );
                 })}
