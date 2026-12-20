@@ -3,7 +3,6 @@ import type { AppView, CustomNotification, ToastMessage, WrappedData } from './t
 import { getCountdownState, getLockMessage } from './utils/wrappedLogic';
 import {
   loadWrappedData,
-  resetWrappedData,
   saveWrappedData,
   triggerBrowserNotification,
 } from './utils/storage';
@@ -42,6 +41,10 @@ export default function App() {
 
   const audioEngineRef = useRef<RomanticAudioEngine | null>(null);
   const customAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingSavesRef = useRef(0);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const refreshErrorShownRef = useRef(false);
+  const localWriteVersionRef = useRef(0);
 
   const countdown = useMemo(
     () => getCountdownState(nowMs, data.profile.unlockDateIso),
@@ -50,6 +53,42 @@ export default function App() {
 
   const safeSongIndex = data.songs.length > 0 ? currentSongIndex % data.songs.length : 0;
   const activeSong = data.songs[safeSongIndex];
+
+  const pushToast = useCallback(
+    (title: string, message: string, tone: ToastMessage['tone'] = 'romantic') => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-2), { id, title, message, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 5200);
+    },
+    [],
+  );
+
+  const persistWrappedData = useCallback(
+    (next: WrappedData) => {
+      localWriteVersionRef.current += 1;
+      pendingSavesRef.current += 1;
+      const save = saveQueueRef.current.then(async () => {
+        const saved = await saveWrappedData(next);
+        if (!saved) {
+          pushToast(
+            'No se pudo sincronizar',
+            'Verifica la conexión con el servidor o reduce el tamaño de las fotos.',
+            'warning',
+          );
+        }
+      });
+      saveQueueRef.current = save
+        .catch(() => {
+          pushToast('Error al guardar', 'No se pudieron guardar los cambios en el servidor.', 'warning');
+        })
+        .then(() => {
+          pendingSavesRef.current -= 1;
+        });
+    },
+    [pushToast],
+  );
 
   // Live 1s countdown clock
   useEffect(() => {
@@ -65,41 +104,40 @@ export default function App() {
         setData(sharedData);
         setDataLoaded(true);
       }
+    }).catch((error: unknown) => {
+      if (active) {
+        const message = error instanceof Error ? error.message : 'Intenta recargar la página.';
+        pushToast('No se pudieron cargar los datos', message, 'warning');
+      }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [pushToast]);
 
   useEffect(() => {
     if (!dataLoaded) return;
     const id = window.setInterval(() => {
+      if (pendingSavesRef.current > 0) return;
+      const requestVersion = localWriteVersionRef.current;
       void loadWrappedData().then((sharedData) => {
+        if (requestVersion !== localWriteVersionRef.current) return;
+        refreshErrorShownRef.current = false;
+        if (pendingSavesRef.current > 0) return;
         setData((current) => {
           if (JSON.stringify(current) === JSON.stringify(sharedData)) return current;
           return sharedData;
         });
+      }).catch((error: unknown) => {
+        if (requestVersion !== localWriteVersionRef.current || pendingSavesRef.current > 0) return;
+        if (refreshErrorShownRef.current) return;
+        refreshErrorShownRef.current = true;
+        const message = error instanceof Error ? error.message : 'Intenta revisar la conexión.';
+        pushToast('No se pudo actualizar', message, 'warning');
       });
     }, 3000);
     return () => window.clearInterval(id);
-  }, [dataLoaded]);
-
-  // Persist changes to the shared server copy.
-  useEffect(() => {
-    if (dataLoaded) void saveWrappedData(data);
-  }, [data, dataLoaded]);
-
-  // Toast helper
-  const pushToast = useCallback(
-    (title: string, message: string, tone: ToastMessage['tone'] = 'romantic') => {
-      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-2), { id, title, message, tone }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 5200);
-    },
-    [],
-  );
+  }, [dataLoaded, pushToast]);
 
   const triggerBurst = useCallback(() => {
     setBurstKey((k) => k + 1);
@@ -232,8 +270,14 @@ export default function App() {
   };
 
   const handleToggleReminders = async () => {
+    if (!dataLoaded) {
+      pushToast('Datos aún no disponibles', 'Espera a que termine la carga antes de guardar cambios.', 'warning');
+      return;
+    }
     const nextEnabled = !data.remindersEnabled;
-    setData((prev) => ({ ...prev, remindersEnabled: nextEnabled }));
+    const next = { ...data, remindersEnabled: nextEnabled };
+    setData(next);
+    persistWrappedData(next);
     if (nextEnabled) {
       const result = await triggerBrowserNotification(
         'Nuestro Wrapped · Recordatorio activo',
@@ -260,25 +304,25 @@ export default function App() {
   };
 
   const handleResetDefaults = () => {
-    void resetWrappedData().then((fresh) => {
-      setData(fresh);
-      setCurrentSongIndex(0);
-      setElapsedSec(0);
-      pushToast('Plantilla restaurada', 'Volviste a cargar los recuerdos de ejemplo.', 'info');
-    });
+    if (!dataLoaded) {
+      pushToast('Datos aún no disponibles', 'Espera a que termine la carga antes de restaurar.', 'warning');
+      return;
+    }
+    const fresh = createDefaultWrapped();
+    setData(fresh);
+    setCurrentSongIndex(0);
+    setElapsedSec(0);
+    persistWrappedData(fresh);
+    pushToast('Plantilla restaurada', 'Volviste a cargar los recuerdos de ejemplo.', 'info');
   };
 
   const handleUpdateData = (next: WrappedData) => {
+    if (!dataLoaded) {
+      pushToast('Datos aún no disponibles', 'Espera a que termine la carga antes de guardar cambios.', 'warning');
+      return;
+    }
     setData(next);
-    void saveWrappedData(next).then((saved) => {
-      if (!saved) {
-        pushToast(
-          'No se pudo sincronizar',
-          'Verifica la conexión con el servidor o reduce el tamaño de las fotos.',
-          'warning',
-        );
-      }
-    });
+    persistWrappedData(next);
   };
 
   return (

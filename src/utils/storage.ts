@@ -1,20 +1,15 @@
 import type { WrappedData } from '../types/wrapped';
-import { createDefaultWrapped } from '../data/defaultWrapped';
 import { safeParseBackup } from './wrappedLogic';
 
 export async function loadWrappedData(): Promise<WrappedData> {
-  try {
-    const response = await fetch('/api/wrapped', { cache: 'no-store' });
-    if (!response.ok) throw new Error('No se pudo cargar desde el servidor.');
-    const raw = await response.text();
-    const parsed = safeParseBackup(raw);
-    if (parsed.ok) {
-      return parsed.data;
-    }
-    return createDefaultWrapped();
-  } catch {
-    return createDefaultWrapped();
+  const response = await fetch('/api/wrapped', { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`No se pudieron cargar los datos guardados (HTTP ${response.status}).`);
   }
+  const raw = await response.text();
+  const parsed = safeParseBackup(raw);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.data;
 }
 
 export async function saveWrappedData(data: WrappedData): Promise<boolean> {
@@ -29,14 +24,6 @@ export async function saveWrappedData(data: WrappedData): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-export async function resetWrappedData(): Promise<WrappedData> {
-  const defaults = createDefaultWrapped();
-  try {
-    await saveWrappedData(defaults);
-  } catch {}
-  return defaults;
 }
 
 export function exportWrappedBackup(data: WrappedData): void {

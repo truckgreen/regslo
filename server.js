@@ -10,8 +10,14 @@ const dataDir = process.env.SHARED_DATA_DIR
   ? path.resolve(process.env.SHARED_DATA_DIR)
   : path.join(__dirname, 'data');
 const dataFile = path.join(dataDir, 'wrapped.json');
+const seedFile = path.join(__dirname, 'seed', 'wrapped.json');
+const seedMarker = path.join(dataDir, '.wrapped-seed-v1');
 
 fs.mkdirSync(dataDir, { recursive: true });
+if (!fs.existsSync(seedMarker) || !fs.existsSync(dataFile)) {
+  fs.copyFileSync(seedFile, dataFile);
+  fs.writeFileSync(seedMarker, 'Restored from seed/wrapped.json\n', 'utf8');
+}
 app.use(express.json({ limit: '20mb' }));
 
 app.get('/api/wrapped', (_req, res) => {
