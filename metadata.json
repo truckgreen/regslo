@@ -1,0 +1,6 @@
+{
+  "name": "Nuestro Wrapped",
+  "description": "Un resumen anual romántico estilo Wrapped con fotos, canciones, momentos especiales, playlist de fondo, notificaciones personalizadas y cuenta regresiva interactiva que se desbloquea el 24 de diciembre.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
