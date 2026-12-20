@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: nuestro-wrapped
+    runtime: node
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/wrapped
+    envVars:
+      - key: SHARED_DATA_DIR
+        value: /var/data
+    disk:
+      name: wrapped-data
+      mountPath: /var/data
+      sizeGB: 1

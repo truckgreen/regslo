@@ -2,14 +2,11 @@ import type { WrappedData } from '../types/wrapped';
 import { createDefaultWrapped } from '../data/defaultWrapped';
 import { safeParseBackup } from './wrappedLogic';
 
-const STORAGE_KEY = 'nuestro_wrapped_data_v1';
-
-export function loadWrappedData(): WrappedData {
+export async function loadWrappedData(): Promise<WrappedData> {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return createDefaultWrapped();
-    }
+    const response = await fetch('/api/wrapped', { cache: 'no-store' });
+    if (!response.ok) throw new Error('No se pudo cargar desde el servidor.');
+    const raw = await response.text();
     const parsed = safeParseBackup(raw);
     if (parsed.ok) {
       return parsed.data;
@@ -20,22 +17,25 @@ export function loadWrappedData(): WrappedData {
   }
 }
 
-export function saveWrappedData(data: WrappedData): boolean {
+export async function saveWrappedData(data: WrappedData): Promise<boolean> {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    const response = await fetch('/api/wrapped', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!response.ok) return false;
     return true;
   } catch {
     return false;
   }
 }
 
-export function resetWrappedData(): WrappedData {
+export async function resetWrappedData(): Promise<WrappedData> {
   const defaults = createDefaultWrapped();
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
-  } catch {
-    // ignore quota errors
-  }
+    await saveWrappedData(defaults);
+  } catch {}
   return defaults;
 }
 

@@ -17,9 +17,11 @@ import { StudioEditor } from './components/StudioEditor';
 import { MiniPlayer } from './components/MiniPlayer';
 import { ToastStack } from './components/ToastStack';
 import { PinGateModal } from './components/PinGateModal';
+import { createDefaultWrapped } from './data/defaultWrapped';
 
 export default function App() {
-  const [data, setData] = useState<WrappedData>(() => loadWrappedData());
+  const [data, setData] = useState<WrappedData>(() => createDefaultWrapped());
+  const [dataLoaded, setDataLoaded] = useState(false);
   const [view, setView] = useState<AppView>('vault');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [isCreatorPreview, setIsCreatorPreview] = useState(false);
@@ -55,10 +57,37 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Persist changes to localStorage
+  // Load the shared server copy once, then keep it synchronized across browsers.
   useEffect(() => {
-    saveWrappedData(data);
-  }, [data]);
+    let active = true;
+    void loadWrappedData().then((sharedData) => {
+      if (active) {
+        setData(sharedData);
+        setDataLoaded(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dataLoaded) return;
+    const id = window.setInterval(() => {
+      void loadWrappedData().then((sharedData) => {
+        setData((current) => {
+          if (JSON.stringify(current) === JSON.stringify(sharedData)) return current;
+          return sharedData;
+        });
+      });
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [dataLoaded]);
+
+  // Persist changes to the shared server copy.
+  useEffect(() => {
+    if (dataLoaded) void saveWrappedData(data);
+  }, [data, dataLoaded]);
 
   // Toast helper
   const pushToast = useCallback(
@@ -231,23 +260,25 @@ export default function App() {
   };
 
   const handleResetDefaults = () => {
-    const fresh = resetWrappedData();
-    setData(fresh);
-    setCurrentSongIndex(0);
-    setElapsedSec(0);
-    pushToast('Plantilla restaurada', 'Volviste a cargar los recuerdos de ejemplo.', 'info');
+    void resetWrappedData().then((fresh) => {
+      setData(fresh);
+      setCurrentSongIndex(0);
+      setElapsedSec(0);
+      pushToast('Plantilla restaurada', 'Volviste a cargar los recuerdos de ejemplo.', 'info');
+    });
   };
 
   const handleUpdateData = (next: WrappedData) => {
-    const saved = saveWrappedData(next);
     setData(next);
-    if (!saved) {
-      pushToast(
-        'Espacio lleno',
-        'Reduce el tamaño de las fotos o usa enlaces URL para seguir guardando.',
-        'warning',
-      );
-    }
+    void saveWrappedData(next).then((saved) => {
+      if (!saved) {
+        pushToast(
+          'No se pudo sincronizar',
+          'Verifica la conexión con el servidor o reduce el tamaño de las fotos.',
+          'warning',
+        );
+      }
+    });
   };
 
   return (
